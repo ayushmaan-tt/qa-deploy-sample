@@ -1,0 +1,346 @@
+name: QA Deployment Sample Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticket_id:
+        description: 'Deployment ticket ID (e.g., DEB-12345)'
+        required: true
+        type: string
+      version:
+        description: 'Release version (e.g., v1.2.0)'
+        required: true
+        type: string
+      release_branch:
+        description: 'Git release branch to deploy (e.g., release/v1.2.0)'
+        required: true
+        type: string
+      environment_name:
+        description: 'Target environment'
+        required: true
+        type: string
+        default: 'qa'
+      run_dry:
+        description: 'Dry Run'
+        required: false
+        type: boolean
+        default: false
+      run_provision:
+        description: 'Provision'
+        required: false
+        type: boolean
+        default: true
+
+env:
+  ENVIRONMENT_FOLDER: core-non-prod
+  ENVIRONMENT: qa
+  PROJECT_FOLDER: qa_market_db
+
+jobs:
+  validate-inputs:
+    name: 🔍 Validate Inputs
+    runs-on: ubuntu-latest
+    outputs:
+      env_valid: ${{ steps.env_check.outputs.valid }}
+      branch_valid: ${{ steps.branch_check.outputs.valid }}
+      ticket_valid: ${{ steps.ticket_check.outputs.valid }}
+      version_valid: ${{ steps.version_check.outputs.valid }}
+    steps:
+      - name: 🎫 Validate Ticket ID Format
+        id: ticket_check
+        run: |
+          echo "📋 Checking ticket ID: ${{ inputs.ticket_id }}"
+          if [[ "${{ inputs.ticket_id }}" =~ ^DEB-[0-9]{5}$ ]]; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+            echo "✅ SUCCESS: Ticket ID format is valid" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            echo "❌ FAILURE: Invalid ticket ID format '${{ inputs.ticket_id }}'. Expected DEB-##### (e.g., DEB-12345)." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: 🏷️ Validate Version Format
+        id: version_check
+        run: |
+          echo "📦 Checking version: ${{ inputs.version }}"
+          if [[ "${{ inputs.version }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+            echo "✅ SUCCESS: Version format is valid" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            echo "❌ FAILURE: Invalid version format '${{ inputs.version }}'. Expected vX.Y.Z (e.g., v1.2.0)." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: 🛡️ Validate Environment Name
+        id: env_check
+        run: |
+          echo "🌍 Checking environment: ${{ inputs.environment_name }}"
+          if [[ "${{ inputs.environment_name }}" == "qa" ]]; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+            echo "✅ SUCCESS: Environment is valid" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            echo "❌ FAILURE: Invalid environment '${{ inputs.environment_name }}'. Expected 'qa'." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: 🌿 Validate Release Branch Format
+        id: branch_check
+        run: |
+          echo "🔀 Checking branch: ${{ inputs.release_branch }}"
+          if [[ "${{ inputs.release_branch }}" == release/* ]]; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+            echo "✅ SUCCESS: Branch format is valid" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            echo "❌ FAILURE: Release branch '${{ inputs.release_branch }}' must start with 'release/'." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: 🔗 Validate Branch-Version Consistency
+        id: consistency_check
+        run: |
+          echo "🔍 Checking branch and version consistency..."
+          BRANCH_VERSION=$(echo "${{ inputs.release_branch }}" | sed 's|release/||')
+          if [[ "$BRANCH_VERSION" == "${{ inputs.version }}" ]]; then
+            echo "✅ SUCCESS: Branch '${{ inputs.release_branch }}' matches version '${{ inputs.version }}'" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ FAILURE: Branch version '$BRANCH_VERSION' does not match release version '${{ inputs.version }}'" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: 📊 Validation Summary
+        run: |
+          echo "## 🎉 All Input Validations Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Input | Value | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-------|-------|--------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Ticket ID | ${{ inputs.ticket_id }} | ✅ Valid |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | ${{ inputs.version }} | ✅ Valid |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Branch | ${{ inputs.release_branch }} | ✅ Valid |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Environment | ${{ inputs.environment_name }} | ✅ Valid |" >> "$GITHUB_STEP_SUMMARY"
+
+  # Pre-Commit Checks
+  precommit:
+    name: 🧹 Pre-Commit Liquibase Checks
+    needs: [validate-inputs]
+    if: needs.validate-inputs.outputs.env_valid == 'true' &&
+        needs.validate-inputs.outputs.branch_valid == 'true' &&
+        needs.validate-inputs.outputs.ticket_valid == 'true' &&
+        needs.validate-inputs.outputs.version_valid == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🛒 Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_branch }}
+
+      - name: 🧹 Simulate Pre-Commit Checks
+        run: |
+          echo "🔍 Running pre-commit checks for Liquibase..."
+          echo "📂 Working Directory: liquibase/environment/${{ env.ENVIRONMENT_FOLDER }}/${{ env.ENVIRONMENT }}/${{ env.PROJECT_FOLDER }}"
+          sleep 2
+          echo "✅ SUCCESS: Pre-commit checks passed"
+          echo "## 🧹 Pre-Commit Checks" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ All pre-commit validations passed successfully" >> "$GITHUB_STEP_SUMMARY"
+
+  # Liquibase Validate
+  validate:
+    name: 🧪 Liquibase Validate
+    needs: [validate-inputs, precommit]
+    if: needs.validate-inputs.outputs.env_valid == 'true' &&
+        needs.validate-inputs.outputs.branch_valid == 'true' &&
+        needs.validate-inputs.outputs.ticket_valid == 'true' &&
+        needs.validate-inputs.outputs.version_valid == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🛒 Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_branch }}
+
+      - name: ☕ Set up Java (Simulated)
+        run: |
+          echo "☕ Setting up Java 17..."
+          echo "✅ SUCCESS: Java environment ready"
+
+      - name: 🔓 Grant Execute Permissions (Simulated)
+        run: |
+          echo "🔓 Granting execute permissions to Liquibase scripts..."
+          echo "✅ SUCCESS: Permissions granted"
+
+      - name: 📦 Fetch Dependencies (Simulated)
+        run: |
+          echo "📦 Fetching Liquibase dependencies..."
+          sleep 1
+          echo "✅ SUCCESS: Dependencies fetched"
+
+      - name: 🧪 Execute Liquibase Validate (Simulated)
+        run: |
+          echo "🧪 Executing Liquibase validation..."
+          echo "🔍 Validating changelog files..."
+          echo "🔍 Checking SQL syntax..."
+          echo "🔍 Verifying database connections..."
+          sleep 2
+          echo "✅ SUCCESS: Liquibase validation completed successfully"
+
+      - name: ✅ Completion Message
+        run: |
+          echo "## 🧪 Liquibase Validation" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ All validation checks passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ Changelog validation passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ SQL syntax check passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ Database connection verified" >> "$GITHUB_STEP_SUMMARY"
+
+  # SQL Dry Run
+  dry-run:
+    name: 🧪 SQL Dry Run
+    needs: [validate-inputs, validate]
+    if: needs.validate-inputs.outputs.env_valid == 'true' &&
+        needs.validate-inputs.outputs.branch_valid == 'true' &&
+        needs.validate-inputs.outputs.ticket_valid == 'true' &&
+        needs.validate-inputs.outputs.version_valid == 'true' &&
+        inputs.run_dry == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🛒 Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_branch }}
+
+      - name: ☕ Set up Java (Simulated)
+        run: |
+          echo "☕ Setting up Java 17..."
+          echo "✅ SUCCESS: Java environment ready"
+
+      - name: 🔓 Grant Execute Permissions (Simulated)
+        run: |
+          echo "🔓 Granting execute permissions..."
+          echo "✅ SUCCESS: Permissions granted"
+
+      - name: 📦 Fetch Dependencies (Simulated)
+        run: |
+          echo "📦 Fetching dependencies..."
+          sleep 1
+          echo "✅ SUCCESS: Dependencies fetched"
+
+      - name: 🧪 Execute SQL Dry Run (Simulated)
+        run: |
+          echo "🧪 Executing SQL dry run..."
+          echo "📋 Ticket: ${{ inputs.ticket_id }}"
+          echo "📦 Version: ${{ inputs.version }}"
+          echo "🔀 Branch: ${{ inputs.release_branch }}"
+          echo ""
+          echo "🔍 Analyzing SQL changes..."
+          echo "🔍 Checking for potential issues..."
+          echo "🔍 Estimating impact..."
+          sleep 3
+          echo ""
+          echo "✅ SUCCESS: Dry run completed successfully"
+
+      - name: ✅ Completion Message
+        run: |
+          echo "## 🧪 SQL Dry Run Results" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ Dry run completed successfully" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Deployment Details:**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 🎫 Ticket: ${{ inputs.ticket_id }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 📦 Version: ${{ inputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 🔀 Branch: ${{ inputs.release_branch }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Analysis:**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- No blocking issues detected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- All SQL statements are valid" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Ready for provisioning" >> "$GITHUB_STEP_SUMMARY"
+
+  # SQL Provision (with approval gate)
+  provision:
+    name: 🚀 SQL Provision
+    needs: [validate-inputs, validate]
+    if: needs.validate-inputs.outputs.env_valid == 'true' &&
+        needs.validate-inputs.outputs.branch_valid == 'true' &&
+        needs.validate-inputs.outputs.ticket_valid == 'true' &&
+        needs.validate-inputs.outputs.version_valid == 'true' &&
+        inputs.run_provision == true
+    runs-on: ubuntu-latest
+    environment:
+      name: qa-deployment-approval
+      url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: ⏳ Waiting for Approval
+        run: |
+          echo "⏳ This job is waiting for manual approval..."
+          echo "🔐 An approver must review and approve before SQL provisioning begins"
+          echo ""
+          echo "## ⏳ Approval Required" >> "$GITHUB_STEP_SUMMARY"
+          echo "This deployment is waiting for manual approval before proceeding with SQL provisioning." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🛒 Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_branch }}
+
+      - name: ☕ Set up Java (Simulated)
+        run: |
+          echo "☕ Setting up Java 17..."
+          echo "✅ SUCCESS: Java environment ready"
+
+      - name: 🔓 Grant Execute Permissions (Simulated)
+        run: |
+          echo "🔓 Granting execute permissions..."
+          echo "✅ SUCCESS: Permissions granted"
+
+      - name: 📦 Fetch Dependencies (Simulated)
+        run: |
+          echo "📦 Fetching dependencies..."
+          sleep 1
+          echo "✅ SUCCESS: Dependencies fetched"
+
+      - name: 🚀 Execute SQL Provisioning (Simulated)
+        run: |
+          echo "🚀 Starting SQL provisioning..."
+          echo "📋 Ticket: ${{ inputs.ticket_id }}"
+          echo "📦 Version: ${{ inputs.version }}"
+          echo "🔀 Branch: ${{ inputs.release_branch }}"
+          echo "🌍 Environment: ${{ inputs.environment_name }}"
+          echo ""
+          echo "🔄 Applying database changes..."
+          echo "  → Creating tables..."
+          sleep 1
+          echo "  → Updating schemas..."
+          sleep 1
+          echo "  → Running migrations..."
+          sleep 1
+          echo "  → Applying constraints..."
+          sleep 1
+          echo ""
+          echo "✅ SUCCESS: SQL Provision complete"
+
+      - name: 🏷️ Tag Commit on Successful Provision (Simulated)
+        run: |
+          echo "🏷️ Tagging commit with deployment information..."
+          TAG_NAME="liquibase/${ENVIRONMENT_FOLDER}/${ENVIRONMENT}/${PROJECT_FOLDER}-${{ inputs.release_branch }}-$(date '+%Y%m%d-%H%M%S')"
+          echo "📌 Tag: $TAG_NAME"
+          echo "✅ SUCCESS: Commit tagged (simulated - no actual git push)"
+
+      - name: ✅ Deployment Summary
+        run: |
+          echo "## 🚀 SQL Provision Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ Deployment completed successfully!" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Deployment Details:**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 🎫 Ticket: ${{ inputs.ticket_id }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 📦 Version: ${{ inputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 🔀 Branch: ${{ inputs.release_branch }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 🌍 Environment: ${{ inputs.environment_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ⏰ Completed: $(date '+%Y-%m-%d %H:%M:%S UTC')" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Applied Changes:**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ Tables created" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ Schemas updated" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ Migrations executed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ✅ Constraints applied" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "🎉 Deployment successful!"

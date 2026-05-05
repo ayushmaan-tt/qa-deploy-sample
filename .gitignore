@@ -1,0 +1,10 @@
+# Sample repository gitignore
+
+# Local test artifacts
+*.log
+*.tmp
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
