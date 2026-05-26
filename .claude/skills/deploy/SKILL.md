@@ -1,7 +1,7 @@
 ---
 name: deploy
 description: Automate QA deployment - create branches and PR, or trigger workflow after PR merge
-version: 3.1.0
+version: 3.2.0
 ---
 
 # QA Deployment Automation Skill
@@ -16,7 +16,14 @@ Automates the QA deployment process in two modes:
 
 ## Version History
 
-**v3.1.0** (Current)
+**v3.2.0** (Current)
+- ✅ Added intelligent change analysis and summarization
+- ✅ LLM now reads git diffs and writes human-readable summaries
+- ✅ PR descriptions include detailed change analysis by file
+- ✅ Deployment summaries show what's being deployed
+- 📝 Changes formatted as bullet points with specific details
+
+**v3.1.0**
 - ✅ Added tested Helper Functions Library with working sed patterns
 - ✅ Added pre-flight checks: working directory clean validation
 - ✅ Added error handling with automatic cleanup on failure
@@ -395,7 +402,7 @@ Display progress:
   ✅ Pushed branches to remote
 ```
 
-#### Step 5: Create Pull Request
+#### Step 5: Analyze Changes and Create Pull Request
 
 Add a commit to the feature branch before creating the PR to ensure that both branches are not identical:
 
@@ -408,7 +415,36 @@ git commit -m "[<ticket_id>] Prepare for deployment to <version>"
 git push origin feature/<ticket_id>
 ```
 
-**Create PR using GitHub MCP:**
+**Analyze code changes:**
+
+1. Get the diff between release branch and feature branch:
+   ```bash
+   git diff release/<version>...feature/<ticket_id> --stat
+   git diff release/<version>...feature/<ticket_id> --name-only
+   ```
+
+2. **Review the actual changes** in each modified file:
+   ```bash
+   # For each changed file, examine the diff
+   git diff release/<version>...feature/<ticket_id> -- <file_path>
+   ```
+
+3. **Write a human-readable summary** of what changed:
+   - For each modified file, describe WHAT was changed and WHY
+   - Include specific function names, class names, or components modified
+   - Explain the purpose of new files
+   - Note any deleted files
+   - Format as bullet points by file
+
+   Example format:
+   ```
+   - **src/api/auth.py**: Added JWT token validation in `authenticate_user()` function
+   - **src/models/user.py**: Added `last_login` timestamp field to User model
+   - **tests/test_auth.py**: Added unit tests for token expiration handling
+   - **config/settings.py**: Updated session timeout from 30min to 60min
+   ```
+
+**Create PR using GitHub MCP with analyzed changes:**
 
 ```
 Call: mcp__github__create_pull_request
@@ -422,9 +458,15 @@ Parameters:
       **Ticket**: <ticket_id>
       **Target Release**: release/<version>
       
-      ## Changes
+      ## Changes Summary
       
-      This PR merges the feature branch into the release branch for QA deployment.
+      <Your analyzed bullet-point summary of changes by file>
+      
+      ## Statistics
+      
+      - Files changed: <count>
+      - Insertions: <count>
+      - Deletions: <count>
       
       ---
       
@@ -432,6 +474,8 @@ Parameters:
   - head: feature/<ticket_id>
   - base: release/<version>
 ```
+
+**Important**: Take the time to actually read and understand the git diff output. Write a clear, concise summary that a human reviewer can quickly understand without looking at the raw diff.
 
 Display result:
 
@@ -581,9 +625,37 @@ Deployment aborted.
 
 **Stop here if PR is not merged.**
 
-#### Step 3: Trigger Workflow
+#### Step 3: Analyze Changes and Trigger Workflow
 
-If PR is merged, trigger the workflow:
+**Analyze what's being deployed:**
+
+```bash
+cd <repo_path>
+
+# Get the changes that are in the release branch
+git fetch origin
+git checkout <release_branch>
+
+# Get diff from previous release or main
+# Find what commits/changes are in this release
+git log origin/main..<release_branch> --oneline --no-merges | head -10
+```
+
+**Review the changes:**
+
+1. Look at the git diff or PR body from the previous step
+2. If PR body already contains the changes summary, extract it
+3. Otherwise, analyze the commits and create a brief summary
+
+**Display changes before triggering:**
+
+```
+📝 Changes in this deployment:
+
+<Bullet-point summary of changes from PR or commits>
+```
+
+**Trigger workflow:**
 
 ```bash
 # Trigger workflow with extracted parameters
@@ -607,7 +679,9 @@ Display:
   Release Version: v1.2.0
   Release Branch:  release/v1.2.0
   PR Number:       #123
-  Total Duration:  1250ms
+  
+📝 Deploying Changes:
+  <Brief summary of what's being deployed>
 
 🔗 Monitor deployment: https://github.com/org/repo/actions/runs/8765432109
 ```
@@ -809,16 +883,25 @@ LATEST_BRANCH="release/$LATEST"
 - **Use Helper Functions**: Always use the tested sed patterns from the Helper Functions Library section. Do NOT attempt to use bash regex `[[ =~ ]]` for URL parsing - it fails. Use `sed -E` patterns instead.
 - **Pre-flight Checks**: In Mode 1, always check working directory is clean BEFORE creating any branches
 - **Error Handling**: Setup error handling with cleanup function at the start of Mode 1
+- **Change Analysis**: CRITICAL - Always analyze the actual code changes and write human-readable summaries
+  - Use `git diff` to see what changed in each file
+  - Read the diffs and understand what was modified
+  - Write bullet-point summaries by file explaining WHAT changed and WHY
+  - Include specific function/class/component names
+  - This summary goes in PR body and deployment summary
 - **Mode 1**: 
   - Run pre-flight checks first (working dir clean, format validation)
   - Setup error handling with cleanup on failure
   - Use git commands for branch operations
   - Use `mcp__github__list_branches` to find latest release
-  - Use `mcp__github__create_pull_request` to create PR
+  - **ANALYZE CHANGES**: Get git diff and write human-readable summary
+  - Use `mcp__github__create_pull_request` with detailed change summary in body
   - Extract owner/repo using: `sed -E 's|.*github\.com[/:]([^/]+)/.*|\1|'`
 - **Mode 2**: 
   - Parse PR URL using: `sed -E 's|.*/pull/([0-9]+).*|\1|'` for PR number
   - Use `mcp__github__pull_request_read` to check PR status and extract parameters
+  - **EXTRACT CHANGES**: Get changes from PR body or analyze commits
+  - Display what's being deployed before triggering workflow
   - Extract ticket/version using sed patterns, not bash regex
   - Use bash script with `gh workflow run` and `gh run list` for workflow operations
 - **Error Messages**: Provide clear, actionable guidance with specific commands
@@ -827,6 +910,7 @@ LATEST_BRANCH="release/$LATEST"
 - **Owner/Repo Extraction**: Always use sed patterns from Helper Functions - they are verified to work
 - **Validation**: Mode 1 validates format AND working directory state, Mode 2 checks PR merge status
 - **Cleanup on Failure**: If any step fails in Mode 1, error handling will automatically cleanup created branches
+- **Context Efficiency**: Limit git diff output to reasonable size (use --stat, --name-only, or limit lines)
 
 ## Testing
 
